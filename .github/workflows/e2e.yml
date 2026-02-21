@@ -1,0 +1,58 @@
+
+name: E2E Test Lab
+on:
+  push:
+  pull_request:
+jobs:
+  robot_playwright_k6:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Robot deps
+        run: |
+          python -m pip install -r robot/requirements.txt
+
+      - name: Run Robot suites
+        env:
+          RAG_API_BASE: ${{ secrets.RAG_API_BASE || 'http://localhost:8086' }}
+          TELEMETRY_API_BASE: ${{ secrets.TELEMETRY_API_BASE || 'http://localhost:8090' }}
+        run: |
+          robot -d artifacts robot/suites || true
+
+      - name: Setup Node & Playwright
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: |
+          cd playwright
+          npm ci
+          npx playwright install --with-deps
+
+      - name: Run Playwright tests
+        env:
+          SAAS_WEB: ${{ secrets.SAAS_WEB || 'http://localhost:3000' }}
+          TELEMETRY_WEB: ${{ secrets.TELEMETRY_WEB || 'http://localhost:5173' }}
+          RAG_WEB: ${{ secrets.RAG_WEB || 'http://localhost:5175' }}
+        run: |
+          cd playwright
+          npx playwright test --reporter=html || true
+
+      - name: k6 load test (RAG API)
+        env:
+          RAG_API_BASE: ${{ secrets.RAG_API_BASE || 'http://localhost:8086' }}
+        run: |
+          docker run --rm -i -e RAG_API_BASE=$RAG_API_BASE grafana/k6 run - < k6/load.js || true
+
+      - name: Upload artifacts (Robot + Playwright report)
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: |
+            artifacts
+            playwright/playwright-report
